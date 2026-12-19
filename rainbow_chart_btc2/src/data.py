@@ -1,4 +1,5 @@
 import datetime
+import os
 import time
 from pathlib import Path
 
@@ -77,6 +78,9 @@ def load_btc_daily_usd_cryptocompare(
     session.headers.update(
         {"Accept": "application/json", "User-Agent": "bitcoin-rainbow-chart/1.0"}
     )
+    api_key = os.environ.get("CRYPTOCOMPARE_API_KEY")
+    if api_key:
+        session.headers["authorization"] = f"Apikey {api_key}"
 
     to_ts = int(
         (pd.Timestamp(end_d).tz_localize("UTC") + pd.Timedelta(days=1)).timestamp()
@@ -118,6 +122,39 @@ def load_btc_daily_usd_cryptocompare(
     return df
 
 
+def load_btc_daily_usd_kraken(
+    start: str | pd.Timestamp | datetime.datetime,
+    end: str | pd.Timestamp | datetime.datetime | None = None,
+) -> pd.DataFrame:
+    """
+    Daily BTC/USD close from Kraken (no API key needed).
+
+    Kraken only serves the most recent ~720 daily candles, so this is meant
+    for incremental updates, not full history.
+    """
+    start_d = _utc_midnight(start)
+    end_d = _utc_midnight(end if end is not None else pd.Timestamp.utcnow())
+    if start_d > end_d:
+        return pd.DataFrame(columns=["Date", "Value"])
+
+    kraken = ccxt.kraken()
+    since = _to_unix_utc_start_of_day(start_d) * 1000
+    candles = kraken.fetch_ohlcv("BTC/USD", "1d", since=since)
+    if not candles:
+        return pd.DataFrame(columns=["Date", "Value"])
+
+    df = pd.DataFrame(candles, columns=["time", "open", "high", "low", "close", "volume"])
+    df["Date"] = pd.to_datetime(df["time"], unit="ms")
+    df = df.rename(columns={"close": "Value"})[["Date", "Value"]]
+    df = df[(df["Date"] >= start_d) & (df["Date"] <= end_d)]
+    if df["Date"].min() > start_d:
+        raise RuntimeError(
+            f"Kraken history starts at {df['Date'].min().date()}, after requested "
+            f"{start_d.date()}. Set CRYPTOCOMPARE_API_KEY to backfill."
+        )
+    return df.reset_index(drop=True)
+
+
 def get_data(file_path: str | Path, full_refresh: bool = False):
     """
     Load and preprocess data from a CSV file.
@@ -149,10 +186,13 @@ def get_data(file_path: str | Path, full_refresh: bool = False):
         diff_days = (today_utc - last).days
 
         if diff_days > 1:
-            print(f"Data is {diff_days} days old. Updating via CryptoCompare...")
-            new_data = load_btc_daily_usd_cryptocompare(
-                last + pd.Timedelta(days=1), today_utc
-            )
+            start = last + pd.Timedelta(days=1)
+            if os.environ.get("CRYPTOCOMPARE_API_KEY"):
+                print(f"Data is {diff_days} days old. Updating via CryptoCompare...")
+                new_data = load_btc_daily_usd_cryptocompare(start, today_utc)
+            else:
+                print(f"Data is {diff_days} days old. Updating via Kraken...")
+                new_data = load_btc_daily_usd_kraken(start, today_utc)
             if not new_data.empty:
                 raw_data = pd.concat([raw_data, new_data], ignore_index=True)
                 raw_data = raw_data.drop_duplicates(subset=["Date"], keep="last")

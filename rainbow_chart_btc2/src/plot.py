@@ -1,5 +1,6 @@
 import json
 from datetime import timedelta
+from pathlib import Path
 
 import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
@@ -31,8 +32,15 @@ GRID_COLOR = "rgba(48, 54, 61, 0.55)"
 TEXT_COLOR = "#e6edf3"
 MUTED_TEXT = "#8b949e"
 ACCENT_COLOR = "#f7931a"
+PRICE_LINE_COLOR = "#000000"
+PRICE_LINE_HALO = "#ffffff"
 EXTEND_MONTHS = 9
 PLOTLY_BOTTOM_MARGIN = 148
+HTML_PAPER = "#f6f3ec"
+HTML_PLOT = "#fffdf8"
+HTML_TEXT = "#1c1917"
+HTML_MUTED = "#57534e"
+HTML_GRID = "rgba(28, 25, 23, 0.12)"
 
 HALVING_DATES = [
     pd.Timestamp("2012-11-28"),
@@ -104,35 +112,10 @@ def interactive_plot_post_script() -> str:
   var gd = document.querySelector('.plotly-graph-div');
   if (!gd) return;
 
-  var style = document.createElement('style');
-  style.textContent = '.hovertext, .hoverlayer .nums { display: none !important; }';
-  document.head.appendChild(style);
-
-  var wrap = gd.parentElement;
-  if (wrap) wrap.style.position = 'relative';
-
-  var dateLabel = document.createElement('div');
-  dateLabel.id = 'btc-rainbow-date-label';
-  dateLabel.style.cssText = [
-    'position:absolute', 'top:14px', 'left:50%', 'transform:translateX(-50%)',
-    'z-index:10', 'display:none', 'padding:6px 16px', 'border-radius:6px',
-    'background:rgba(13,17,23,0.88)', 'border:1px solid #30363d',
-    'color:#e6edf3', 'font:600 15px/1.2 system-ui,-apple-system,sans-serif',
-    'pointer-events:none', 'white-space:nowrap'
-  ].join(';');
-  (wrap || document.body).appendChild(dateLabel);
-
-  var bar = document.createElement('div');
-  bar.id = 'btc-rainbow-hover-bar';
-  bar.style.cssText = [
-    'position:fixed', 'bottom:0', 'left:0', 'right:0', 'z-index:1000',
-    'padding:10px 20px 14px', 'background:#161b22', 'border-top:1px solid #30363d',
-    'color:#e6edf3', 'font:12px/1.45 system-ui,-apple-system,sans-serif',
-    'display:flex', 'flex-wrap:wrap', 'align-items:center', 'gap:6px 14px',
-    'max-height:110px', 'overflow-y:auto', 'box-sizing:border-box'
-  ].join(';');
-  document.body.appendChild(bar);
-  document.body.style.marginBottom = '110px';
+  var wrap = gd.closest('.chart-frame') || gd.parentElement;
+  var dateLabel = document.getElementById('btc-rainbow-date-label');
+  var bar = document.getElementById('btc-rainbow-hover-bar');
+  if (!dateLabel || !bar) return;
 
   function formatDate(x) {
     return new Date(x).toLocaleDateString('en-US', {
@@ -141,12 +124,25 @@ def interactive_plot_post_script() -> str:
   }
 
   function bandChip(name, color, lower, upper) {
-    return '<span style="white-space:nowrap;border-left:3px solid ' + color +
-      ';padding-left:8px"><b>' + name + '</b> ' + lower + ' – ' + upper + '</span>';
+    var chip = document.createElement('span');
+    chip.className = 'band-chip';
+    chip.style.setProperty('--band-color', color);
+    var label = document.createElement('b');
+    label.textContent = name;
+    chip.appendChild(label);
+    chip.appendChild(document.createTextNode(' ' + lower + ' – ' + upper));
+    return chip;
   }
 
   function btcChip(text) {
-    return '<span style="color:#f7931a;font-weight:600;white-space:nowrap;border-left:3px solid #f7931a;padding-left:8px">' + text + '</span>';
+    var chip = document.createElement('span');
+    chip.className = 'btc-chip';
+    chip.textContent = text;
+    return chip;
+  }
+
+  function setBar(nodes) {
+    bar.replaceChildren.apply(bar, nodes);
   }
 
   function renderFromPoints(pts) {
@@ -160,13 +156,13 @@ def interactive_plot_post_script() -> str:
       } else if (name && Array.isArray(cd) && cd.length >= 2) {
         bands.push({
           rank: p.data.legendrank != null ? p.data.legendrank : 0,
-          html: bandChip(name, p.data.fillcolor || '#8b949e', cd[1], cd[0])
+          node: bandChip(name, p.data.fillcolor || '#57534e', cd[1], cd[0])
         });
       }
     });
     bands.sort(function (a, b) { return a.rank - b.rank; });
-    bands.forEach(function (b) { chips.push(b.html); });
-    return chips.join('');
+    bands.forEach(function (b) { chips.push(b.node); });
+    return chips;
   }
 
   function renderLatest() {
@@ -174,7 +170,7 @@ def interactive_plot_post_script() -> str:
     var chips = [];
     if (m.latest_price) {
       var btcText = 'BTC ' + m.latest_price;
-      if (m.latest_band) btcText += ' · ' + m.latest_band;
+      btcText += ' · ' + (m.latest_band || 'Outside the rainbow bands');
       chips.push(btcChip(btcText));
     }
     try {
@@ -184,9 +180,12 @@ def interactive_plot_post_script() -> str:
       });
     } catch (e) {}
     if (!chips.length) {
-      return '<span style="color:#8b949e">Hover the chart to inspect band prices</span>';
+      var empty = document.createElement('span');
+      empty.className = 'hover-hint';
+      empty.textContent = 'Hover the chart to inspect band prices';
+      chips.push(empty);
     }
-    return chips.join('');
+    return chips;
   }
 
   var baseShapes = [];
@@ -206,40 +205,372 @@ def interactive_plot_post_script() -> str:
     if (!ev.points || !ev.points.length) return;
     var x = ev.points[0].x;
     dateLabel.textContent = formatDate(x);
-    dateLabel.style.display = 'block';
-    bar.innerHTML = renderFromPoints(ev.points);
+    dateLabel.hidden = false;
+    setBar(renderFromPoints(ev.points));
     Plotly.relayout(gd, { shapes: baseShapes.concat(hoverLine(x)) });
   }
 
   function onUnhover() {
-    dateLabel.style.display = 'none';
-    bar.innerHTML = renderLatest();
+    dateLabel.hidden = true;
+    setBar(renderLatest());
     Plotly.relayout(gd, { shapes: baseShapes });
   }
 
-  bar.innerHTML = renderLatest();
+  setBar(renderLatest());
   gd.on('plotly_hover', onHover);
   gd.on('plotly_unhover', onUnhover);
+  function fitChart() {
+    if (!window.Plotly || !Plotly.Plots) return;
+    var narrow = window.matchMedia('(max-width: 40rem)').matches;
+    Plotly.relayout(gd, {
+      showlegend: !narrow,
+      'margin.b': narrow ? 56 : 132,
+      'margin.l': narrow ? 48 : 64,
+      'margin.t': narrow ? 28 : 36
+    });
+    Plotly.Plots.resize(gd);
+  }
+  fitChart();
+  window.addEventListener('resize', fitChart);
+  if (wrap) wrap.classList.add('is-ready');
 })();
 """
 
 
-def write_interactive_html(fig, path: str) -> None:
-    fig.write_html(
-        path,
+def _yearly_summary_rows(raw_data) -> str:
+    """Build yearly OHLC-style rows for the accessible chart table."""
+    if raw_data is None or raw_data.empty:
+        return ""
+    frame = raw_data.copy()
+    frame["Date"] = pd.to_datetime(frame["Date"])
+    rows = []
+    for year, group in frame.groupby(frame["Date"].dt.year):
+        rows.append(
+            "<tr>"
+            f'<th scope="row">{int(year)}</th>'
+            f"<td>{format_price(float(group['Value'].iloc[0]))}</td>"
+            f"<td>{format_price(float(group['Value'].max()))}</td>"
+            f"<td>{format_price(float(group['Value'].min()))}</td>"
+            f"<td>{format_price(float(group['Value'].iloc[-1]))}</td>"
+            "</tr>"
+        )
+    return "\n".join(rows)
+
+
+def _chart_page_html(plot_html: str, fig, raw_data=None) -> str:
+    meta = fig.layout.meta or {}
+    latest_date = meta.get("latest_date") or ""
+    latest_price = meta.get("latest_price") or ""
+    latest_band = meta.get("latest_band") or "Outside the rainbow bands"
+    table_rows = _yearly_summary_rows(raw_data)
+    status = f"BTC {latest_price}"
+    if latest_date:
+        status += f" · {latest_date}"
+    status += f" · {latest_band}"
+
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Bitcoin Rainbow Chart</title>
+  <style>
+    :root {{
+      --paper-light: #f6f3ec;
+      --paper-dark: #141210;
+      --surface-light: #fffdf8;
+      --surface-dark: #1c1917;
+      --text-light: #1c1917;
+      --text-dark: #f5f0e8;
+      --muted-light: #57534e;
+      --muted-dark: #c4bbb0;
+      --line-light: #d6d0c6;
+      --line-dark: #44403c;
+      --focus-light: #1c1917;
+      --focus-dark: #f5f0e8;
+      --scrollbar-thumb-light: #6b6560;
+      --scrollbar-track-light: #ebe6dc;
+      --scrollbar-thumb-dark: #a8a29e;
+      --scrollbar-track-dark: #292524;
+      --paper: var(--paper-light);
+      --surface: var(--surface-light);
+      --text: var(--text-light);
+      --muted: var(--muted-light);
+      --line: var(--line-light);
+      --focus: var(--focus-light);
+      --scrollbar-thumb: var(--scrollbar-thumb-light);
+      --scrollbar-track: var(--scrollbar-track-light);
+      color-scheme: light dark;
+    }}
+    @media (prefers-color-scheme: dark) {{
+      :root {{
+        --paper: var(--paper-dark);
+        --surface: var(--surface-dark);
+        --text: var(--text-dark);
+        --muted: var(--muted-dark);
+        --line: var(--line-dark);
+        --focus: var(--focus-dark);
+        --scrollbar-thumb: var(--scrollbar-thumb-dark);
+        --scrollbar-track: var(--scrollbar-track-dark);
+      }}
+    }}
+    @supports (color: light-dark(white, black)) {{
+      :root {{
+        --paper: light-dark(var(--paper-light), var(--paper-dark));
+        --surface: light-dark(var(--surface-light), var(--surface-dark));
+        --text: light-dark(var(--text-light), var(--text-dark));
+        --muted: light-dark(var(--muted-light), var(--muted-dark));
+        --line: light-dark(var(--line-light), var(--line-dark));
+        --focus: light-dark(var(--focus-light), var(--focus-dark));
+        --scrollbar-thumb: light-dark(var(--scrollbar-thumb-light), var(--scrollbar-thumb-dark));
+        --scrollbar-track: light-dark(var(--scrollbar-track-light), var(--scrollbar-track-dark));
+      }}
+    }}
+    html {{
+      color-scheme: light dark;
+      background: var(--paper);
+      scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+      scroll-padding-bottom: calc(10.5rem + env(safe-area-inset-bottom, 0px));
+    }}
+    body {{
+      margin: 0;
+      min-block-size: 100dvb;
+      padding-block-end: calc(10.5rem + env(safe-area-inset-bottom, 0px));
+      background: var(--paper);
+      color: var(--text);
+      font: 1rem/1.5 system-ui, -apple-system, sans-serif;
+      overflow-wrap: break-word;
+    }}
+    .skip-link {{
+      position: absolute;
+      inset-inline-start: 0.75rem;
+      inset-block-start: 0.75rem;
+      padding: 0.5rem 0.75rem;
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--line);
+    }}
+    .skip-link:where(:not(:focus-within, :active)) {{
+      position: absolute !important;
+      clip-path: inset(50%) !important;
+      overflow: hidden !important;
+      width: 1px !important;
+      height: 1px !important;
+      margin: -1px !important;
+      padding: 0 !important;
+      border: 0 !important;
+      white-space: nowrap !important;
+    }}
+    header, main, footer {{
+      width: min(100% - 2rem, 78rem);
+      margin-inline: auto;
+    }}
+    header {{
+      padding-block: 1.25rem 0.5rem;
+    }}
+    h1 {{
+      margin: 0;
+      font-size: clamp(1.5rem, 1.1rem + 1.6vw, 2.25rem);
+      line-height: 1.15;
+      text-wrap: balance;
+    }}
+    .status {{
+      margin: 0.4rem 0 0;
+      color: var(--muted);
+      text-wrap: pretty;
+    }}
+    .chart-frame {{
+      position: relative;
+      margin-block: 1rem;
+      margin-inline: 0;
+      inline-size: 100%;
+      background: #fffdf8;
+      color-scheme: light;
+      border: 1px solid var(--line);
+      min-block-size: calc(100dvb - 18.5rem);
+      margin-block-end: 0.5rem;
+    }}
+    .chart-frame .plotly-graph-div {{
+      width: 100% !important;
+      height: calc(100dvb - 18.5rem) !important;
+    }}
+    .chart-frame figcaption {{
+      padding: 0.7rem 0.9rem 0.15rem;
+    }}
+    #btc-rainbow-date-label {{
+      position: absolute;
+      top: 3.4rem;
+      left: 50%;
+      translate: -50% 0;
+      z-index: 2;
+      padding: 0.35rem 0.8rem;
+      border: 1px solid #d6d0c6;
+      background: #fffdf8;
+      color: #1c1917;
+      font-weight: 650;
+      pointer-events: none;
+      white-space: nowrap;
+    }}
+    figcaption, footer, .table-note {{
+      color: var(--muted);
+      font-size: 0.95rem;
+    }}
+    details {{
+      margin-block: 1.25rem 1.5rem;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      padding: 0.75rem 1rem 1rem;
+    }}
+    summary {{
+      cursor: pointer;
+      font-weight: 650;
+      min-block-size: 1.5rem;
+    }}
+    .table-scroll {{
+      overflow: auto;
+      margin-block-start: 0.75rem;
+      scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+    }}
+    table {{
+      width: 100%;
+      border-collapse: collapse;
+      font-variant-numeric: tabular-nums;
+    }}
+    caption {{
+      text-align: start;
+      font-weight: 650;
+      margin-block-end: 0.5rem;
+    }}
+    th, td {{
+      text-align: end;
+      padding: 0.4rem 0.55rem;
+      border-bottom: 1px solid var(--line);
+    }}
+    th[scope="row"], th[scope="col"]:first-child {{
+      text-align: start;
+    }}
+    #btc-rainbow-hover-bar {{
+      position: fixed;
+      inset-inline: 0;
+      bottom: 0;
+      z-index: 10;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.4rem 0.9rem;
+      max-block-size: 9.5rem;
+      overflow: auto;
+      padding: 0.7rem 1rem max(0.8rem, env(safe-area-inset-bottom, 0px));
+      padding-inline: max(1rem, env(safe-area-inset-left, 0px)) max(1rem, env(safe-area-inset-right, 0px));
+      background: var(--surface);
+      color: var(--text);
+      border-top: 1px solid var(--line);
+      font-size: 0.8rem;
+      scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+    }}
+    .band-chip, .btc-chip {{
+      white-space: nowrap;
+      border-inline-start: 3px solid var(--band-color, #000);
+      padding-inline-start: 0.5rem;
+    }}
+    .btc-chip {{
+      font-weight: 700;
+      color: #000;
+      border-inline-start-color: #000;
+      background: #fff;
+      padding: 0.15rem 0.45rem 0.15rem 0.5rem;
+    }}
+    .hover-hint {{ color: var(--muted); }}
+    .hovertext, .hoverlayer .nums {{ display: none !important; }}
+    :where(a, button, summary):focus-visible {{
+      outline: 3px solid var(--focus);
+      outline-offset: 3px;
+    }}
+    @media (max-width: 40rem) {{
+      header, main, footer {{
+        width: min(100% - 1.25rem, 78rem);
+      }}
+      .chart-frame .plotly-graph-div {{
+        height: min(62dvb, 28rem) !important;
+      }}
+      #btc-rainbow-hover-bar {{
+        max-block-size: 8.5rem;
+      }}
+    }}
+    @media (forced-colors: active) {{
+      .chart-frame, details, #btc-rainbow-hover-bar {{
+        border-color: CanvasText;
+      }}
+      .btc-chip, .band-chip {{
+        border-inline-start-color: CanvasText;
+        color: CanvasText;
+        background: Canvas;
+      }}
+    }}
+  </style>
+</head>
+<body>
+  <div id="btc-rainbow-hover-bar" aria-label="Band prices for the selected date"></div>
+  <a class="skip-link" href="#chart-heading">Skip to chart</a>
+  <header>
+    <h1 id="chart-heading" tabindex="-1">Bitcoin Rainbow Chart</h1>
+    <p class="status">{status}</p>
+  </header>
+  <main>
+    <figure class="chart-frame">
+      <figcaption>Daily BTC/USD close on a log scale, with rainbow bands extended about nine months ahead. Hover or tap a date to read each band’s price range. The black line is the Bitcoin price.</figcaption>
+      <div id="btc-rainbow-date-label" hidden></div>
+      {plot_html}
+    </figure>
+    <details>
+      <summary>Yearly price table</summary>
+      <p class="table-note">Open, high, low, and close for each calendar year in the chart data.</p>
+      <div class="table-scroll" role="region" aria-label="Yearly Bitcoin prices" tabindex="0">
+        <table>
+          <caption>Bitcoin yearly prices in USD</caption>
+          <thead>
+            <tr>
+              <th scope="col">Year</th>
+              <th scope="col">Open</th>
+              <th scope="col">High</th>
+              <th scope="col">Low</th>
+              <th scope="col">Close</th>
+            </tr>
+          </thead>
+          <tbody>
+            {table_rows}
+          </tbody>
+        </table>
+      </div>
+    </details>
+  </main>
+  <footer>
+    <p>Rainbow bands are a visual model, not a forecast guarantee.</p>
+  </footer>
+</body>
+</html>
+"""
+
+
+def write_interactive_html(fig, path: str, raw_data=None) -> None:
+    plot_html = fig.to_html(
+        full_html=False,
         include_plotlyjs="cdn",
         post_script=interactive_plot_post_script(),
-        config={"scrollZoom": True, "displayModeBar": True, "displaylogo": False},
+        config={"scrollZoom": True, "displayModeBar": True, "displaylogo": False, "responsive": True},
+        default_height="100%",
+        default_width="100%",
     )
+    Path(path).write_text(_chart_page_html(plot_html, fig, raw_data), encoding="utf-8")
 
 
-def show_interactive_fig(fig) -> None:
+def show_interactive_fig(fig, raw_data=None) -> None:
     import tempfile
     import webbrowser
-    from pathlib import Path
 
     path = Path(tempfile.gettempdir()) / "bitcoin_rainbow_chart.html"
-    write_interactive_html(fig, str(path))
+    write_interactive_html(fig, str(path), raw_data)
     webbrowser.open(path.as_uri())
 
 
@@ -304,10 +635,22 @@ def create_interactive_plot(raw_data, popt):
             x=raw_data["Date"],
             y=raw_data["Value"],
             mode="lines",
+            name="BTC Price halo",
+            showlegend=False,
+            line=dict(color=PRICE_LINE_HALO, width=4.6),
+            hoverinfo="skip",
+        )
+    )
+
+    fig.add_trace(
+        go.Scatter(
+            x=raw_data["Date"],
+            y=raw_data["Value"],
+            mode="lines",
             name="BTC Price",
             legendrank=100,
-            line=dict(color=ACCENT_COLOR, width=2.2),
-            marker=dict(color=ACCENT_COLOR, size=9, symbol="circle"),
+            line=dict(color=PRICE_LINE_COLOR, width=2.4),
+            marker=dict(color=PRICE_LINE_COLOR, size=9, symbol="circle"),
             hovertemplate="<extra></extra>",
             customdata=price_hover,
         )
@@ -321,9 +664,9 @@ def create_interactive_plot(raw_data, popt):
             name="Latest",
             showlegend=False,
             marker=dict(
-                color=ACCENT_COLOR,
+                color=PRICE_LINE_COLOR,
                 size=11,
-                line=dict(color=BACKGROUND_COLOR, width=2),
+                line=dict(color=PRICE_LINE_HALO, width=2),
             ),
             hovertemplate="<extra></extra>",
         )
@@ -332,57 +675,52 @@ def create_interactive_plot(raw_data, popt):
     for halving_date in HALVING_DATES:
         fig.add_vline(
             x=halving_date,
-            line=dict(color=MUTED_TEXT, width=1, dash="dot"),
-            opacity=0.65,
+            line=dict(color=HTML_MUTED, width=1, dash="dot"),
+            opacity=0.7,
         )
 
     fig.update_layout(
-        title=dict(
-            text="Bitcoin Rainbow Chart",
-            font=dict(color=TEXT_COLOR, size=20, family="system-ui, sans-serif"),
-            x=0.02,
-            xanchor="left",
-        ),
-        paper_bgcolor=BACKGROUND_COLOR,
-        plot_bgcolor=PLOT_SURFACE,
-        font=dict(color=TEXT_COLOR, family="system-ui, -apple-system, sans-serif", size=12),
+        title=None,
+        paper_bgcolor=HTML_PAPER,
+        plot_bgcolor=HTML_PLOT,
+        font=dict(color=HTML_TEXT, family="system-ui, -apple-system, sans-serif", size=12),
         hovermode="x",
         hoverdistance=80,
         legend=dict(
             orientation="h",
             yanchor="top",
-            y=-0.22,
+            y=-0.14,
             xanchor="center",
             x=0.5,
-            bgcolor="rgba(13, 17, 23, 0.92)",
-            bordercolor="#30363d",
+            bgcolor="rgba(255, 253, 248, 0.94)",
+            bordercolor="#d6d0c6",
             borderwidth=1,
-            font=dict(size=10, color=TEXT_COLOR),
+            font=dict(size=10, color=HTML_TEXT),
             itemsizing="constant",
             itemwidth=30,
             tracegroupgap=4,
         ),
-        margin=dict(l=64, r=24, t=56, b=PLOTLY_BOTTOM_MARGIN),
+        margin=dict(l=64, r=24, t=36, b=132),
         xaxis=dict(
             showgrid=True,
-            gridcolor=GRID_COLOR,
+            gridcolor=HTML_GRID,
             zeroline=False,
-            linecolor="#30363d",
-            tickfont=dict(color=MUTED_TEXT, size=11),
+            linecolor="#d6d0c6",
+            tickfont=dict(color=HTML_MUTED, size=11),
             showspikes=False,
         ),
         yaxis=dict(
             type="log",
-            title=dict(text="USD (log)", font=dict(color=MUTED_TEXT, size=11)),
+            title=dict(text="USD (log)", font=dict(color=HTML_MUTED, size=11)),
             showgrid=True,
-            gridcolor=GRID_COLOR,
+            gridcolor=HTML_GRID,
             zeroline=False,
-            linecolor="#30363d",
-            tickfont=dict(color=MUTED_TEXT, size=11),
+            linecolor="#d6d0c6",
+            tickfont=dict(color=HTML_MUTED, size=11),
             tickformat=",.0f",
             exponentformat="none",
         ),
-        height=720,
+        autosize=True,
         meta=dict(
             latest_date=last["Date"].strftime("%b %d, %Y"),
             latest_price=format_price(last["Value"]),

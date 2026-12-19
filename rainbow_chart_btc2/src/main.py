@@ -25,10 +25,10 @@ def main(
     fig = create_interactive_plot(raw_data, popt)
 
     if html:
-        write_interactive_html(fig, html)
+        write_interactive_html(fig, html, raw_data)
         print(f"Saved interactive chart to {html}")
     else:
-        show_interactive_fig(fig)
+        show_interactive_fig(fig, raw_data)
 
 
 if __name__ == "__main__":
